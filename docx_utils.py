@@ -8,7 +8,6 @@ reproduz com fidelidade ao reescrever o documento.
 import html
 import os
 import re
-import shutil
 import zipfile
 
 RUN_PLAIN = (

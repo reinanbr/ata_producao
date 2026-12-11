@@ -53,7 +53,17 @@ def build_prompt(pauta_text, transcript_text, roster, template_body_text, contex
     if contexto.get("ata_anterior"):
         dados.append(f"- A ata-modelo abaixo é a da reunião anterior ({contexto['ata_anterior']}).")
     for aviso in contexto.get("avisos", []):
-        dados.append(f"- Aviso automático sobre a pauta: {aviso}")
+        dados.append(f"- Aviso automático: {aviso}")
+    if contexto.get("participacao"):
+        linhas = "\n".join(
+            f"  - {p['nome']}" + (f" <{p['email']}>" if p.get("email") else "")
+            + f" — entrou {p.get('entrada') or '?'}, saiu {p.get('saida') or '?'} ({p.get('duracao') or '?'})"
+            for p in contexto["participacao"])
+        dados.append(
+            "- Lista de participação exportada pelo Google Meet (FONTE OFICIAL DE PRESENÇA). Os nomes vêm "
+            "como cada pessoa os cadastrou (abreviados, sem acento ou com títulos): escreva-os por extenso "
+            "como constam na ata-modelo, na pauta ou no roster. Contas institucionais (ex.: PPGCTA UPE, "
+            "SECRETARIA PPGCTA) não são docentes: a da secretaria corresponde ao secretário.\n" + linhas)
     bloco_dados = ""
     if dados:
         bloco_dados = ("=== DADOS CONFIÁVEIS DA REUNIÃO (extraídos dos arquivos; prevalecem sobre a pauta "
@@ -71,7 +81,7 @@ seguindo EXATAMENTE o mesmo estilo e estrutura narrativa da ata-modelo abaixo (p
 
 === LISTA DE DOCENTES/DISCENTES CONHECIDOS DO PROGRAMA (use para corrigir nomes mal \
 transcritos pelo reconhecimento de voz — a transcrição abaixo é de voz e tem erros \
-fonéticos, especialmente em nomes próprios) ===
+fonéticos, especialmente em nomes próprios{" — VAZIA: use a ata-modelo, a pauta e a lista do Meet como referência de nomes" if not roster else ""}) ===
 {roster_json}
 
 === TRANSCRIÇÃO DA GRAVAÇÃO DA REUNIÃO (com erros de reconhecimento de voz; use o \
@@ -85,9 +95,13 @@ Instruções:
    discussão para registro em ata" (ou pedido equivalente feito durante a reunião), releia \
    o trecho correspondente da transcrição e escreva um resumo fiel e conciso dos principais \
    argumentos e da decisão final — não apenas "foi discutido e aprovado".
-3. Reconstrua a lista de presença a partir de quem efetivamente fala na transcrição, \
-   cruzando com o roster; quem não aparece falando e não está na lista de ausências \
-   justificadas da pauta deve ir para pontos_de_atencao, não para a lista de presentes.
+3. Lista de presença: se houver a lista de participação do Meet nos DADOS CONFIÁVEIS, ela \
+   define quem esteve presente (inclusive quem não falou); identifique cada participante como \
+   docente ou discente cruzando com o roster, a ata-modelo e a pauta, e registre em \
+   pontos_de_atencao os que não conseguir identificar ou que ficaram poucos minutos. Sem essa \
+   lista, reconstrua a presença a partir de quem efetivamente fala na transcrição, cruzando com \
+   o roster; quem não aparece falando e não está na lista de ausências justificadas da pauta \
+   deve ir para pontos_de_atencao, não para a lista de presentes.
 4. Estime o horário de início pelo momento em que a reunião é formalmente aberta na \
    transcrição (use as marcas de horário de relógio, se houver; senão o horário convocado na \
    pauta), e explique a estimativa em pontos_de_atencao.
@@ -96,7 +110,8 @@ Instruções:
    pontos_de_atencao.
 6. Feche o corpo da ata com a frase de encerramento no mesmo padrão do modelo (menção ao \
    secretário Reinan Bezerra redigindo a ata, submissão à aprovação do colegiado, assinatura \
-   do coordenador) — mas NÃO inclua o bloco de assinatura separado, só o parágrafo corrido.
+   de quem assina a ata-modelo — coordenador ou vice-coordenador(a)) — mas NÃO inclua o bloco \
+   de assinatura separado, só o parágrafo corrido.
 7. A pauta costuma ser copiada da do mês anterior e pode conter erros (mês errado no título, \
    mês errado da ata em apreciação, datas). Redija a ata com a informação correta (os DADOS \
    CONFIÁVEIS acima prevalecem) e registre cada correção feita em pontos_de_atencao.

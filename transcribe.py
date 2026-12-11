@@ -9,26 +9,70 @@ A transcrição é feita em blocos de ~10 min, cortados em pontos de silêncio:
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import time
 import wave
 
 import numpy as np
 
-FFMPEG = os.path.abspath("/home/secretaria/.local/tools/bin/ffmpeg")
 SR = 16000
 
-# Configuração padrão (escolhida por benchmark nesta máquina: 4 núcleos, ~3 GB livres).
+
+def _achar_ffmpeg():
+    """$FFMPEG, o ffmpeg estático da secretaria ou o do PATH."""
+    for c in (os.environ.get("FFMPEG"), os.path.expanduser("~/.local/tools/bin/ffmpeg"),
+              "/home/secretaria/.local/tools/bin/ffmpeg", shutil.which("ffmpeg")):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return "ffmpeg"
+
+
+FFMPEG = _achar_ffmpeg()
+
+
+def _ram_livre_gb():
+    try:
+        with open("/proc/meminfo") as f:
+            info = dict(l.split(":", 1) for l in f)
+        return int(info["MemAvailable"].split()[0]) / 1024 ** 2
+    except (OSError, KeyError, ValueError):
+        return 3.0
+
+
+def _lote_automatico():
+    """Tamanho do lote conforme a RAM livre (lote 8 pede ~4 GB no medium/int8)."""
+    ram = _ram_livre_gb()
+    return 8 if ram >= 6 else 4
+
+
+# Configuração padrão. O lote se ajusta à máquina (4 era o ideal para 4 núcleos e ~3 GB livres);
+# ATA_LOTE=N força um valor (0 = modo sequencial, sem lote).
 PADRAO = {
-    "modelo": "medium",
+    "modelo": os.environ.get("ATA_MODELO", "medium"),
     "beam_size": 1,
-    "batch_size": 4,  # 0 = modo sequencial (sem lote)
+    "batch_size": int(os.environ["ATA_LOTE"]) if os.environ.get("ATA_LOTE") else _lote_automatico(),
     "bloco_s": 600,
 }
 
 
+def duracao_s(path):
+    """Duração do vídeo/áudio em segundos via ffprobe (None se não der)."""
+    ffprobe = os.path.join(os.path.dirname(FFMPEG), "ffprobe")
+    ffprobe = ffprobe if os.path.isfile(ffprobe) else shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+
 def extract_audio(video_path, wav_path):
-    cmd = [FFMPEG, "-y", "-i", video_path, "-vn", "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", wav_path]
+    cmd = [FFMPEG, "-y", "-loglevel", "error", "-threads", "0", "-i", video_path,
+           "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", wav_path]
     subprocess.run(cmd, check=True, capture_output=True, text=True)
     return wav_path
 
@@ -74,13 +118,15 @@ def transcribe(wav_path, checkpoint_path, modelo=PADRAO["modelo"], beam_size=PAD
 
     blocos = _blocos(wav_path, bloco_s)
     total = blocos[-1][1]
-    config = {"modelo": modelo, "beam_size": beam_size, "batch_size": batch_size, "blocos": blocos}
+    # o lote não entra na chave: muda a velocidade, não o resultado, e o checkpoint segue válido
+    config = {"modelo": modelo, "beam_size": beam_size, "blocos": blocos}
 
     estado = {"config": config, "blocos_feitos": 0, "segmentos": []}
     if os.path.exists(checkpoint_path):
         with open(checkpoint_path, encoding="utf-8") as f:
             salvo = json.load(f)
-        if salvo.get("config") == json.loads(json.dumps(config)):
+        salvo_cfg = {k: v for k, v in salvo.get("config", {}).items() if k != "batch_size"}
+        if salvo_cfg == json.loads(json.dumps(config)):
             estado = salvo
             print(f"      Retomando checkpoint: {estado['blocos_feitos']}/{len(blocos)} blocos já transcritos.", flush=True)
 
